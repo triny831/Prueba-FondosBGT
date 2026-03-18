@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: BGT Fondos API Deployment (Spring Boot + MongoDB + docker)
+
+Parameters:
+  KeyPairName:
+    Description: Nombre del KeyPair para SSH
+    Type: AWS::EC2::KeyPair::KeyName
+
+  DockerImage:
+    Description: Imagen docker de la aplicación
+    Type: String
+    Default: alejandroserrano/bgt-fondos:latest
+
+Resources:
+
+  BGTSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Permitir acceso HTTP (8080) y SSH (22)
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 0.0.0.0/0
+
+  BGTInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      KeyName: !Ref KeyPairName
+      ImageId: ami-0c02fb55956c7d316
+
+      SecurityGroupIds:
+        - !Ref BGTSecurityGroup
+
+      Tags:
+        - Key: Name
+          Value: BGT-Fondos-App
+
+      UserData:
+        Fn::Base64:
+          !Sub |
+          #!/bin/bash
+          yum update -y
+          
+          # Instalar Docker
+          amazon-linux-extras install docker -y
+          systemctl start docker
+          systemctl enable docker
+          usermod -a -G docker ec2-user
+          
+          # Instalar docker-compose
+          curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+          chmod +x /usr/local/bin/docker-compose
+          
+          # Crear carpeta de la app
+          mkdir -p /home/ec2-user/app
+          cd /home/ec2-user/app
+          
+          # Crear docker-compose.yml
+          cat <<EOF > docker-compose.yml
+          version: '3.8'
+          services:
+            mongo:
+              image: mongo:6
+              container_name: mongo
+              restart: always
+              ports:
+                - "27017:27017"
+              volumes:
+                - mongo_data:/data/db
+          
+            app:
+              image: ${DockerImage}
+              container_name: bgt-fondos-app
+              restart: always
+              ports:
+                - "8080:8080"
+              depends_on:
+                - mongo
+              environment:
+                SPRING_PROFILES_ACTIVE: prod
+                SPRING_DATA_MONGODB_URI: mongodb://mongo:27017/bgt_fondos
+                JWT_SECRET: super_secret_key
+          
+          volumes:
+            mongo_data:
+          EOF
+          
+          # Ejecutar contenedores
+          docker-compose up -d
+
+Outputs:
+
+  PublicIP:
+    Description: IP pública de la instancia
+    Value: !GetAtt BGTInstance.PublicIp
+
+  AppURL:
+    Description: URL de la aplicación
+    Value: !Sub "http://${BGTInstance.PublicIp}:8080"

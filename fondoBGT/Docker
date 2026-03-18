@@ -1,0 +1,26 @@
+# 🧱 1. Build stage (multi-stage)
+FROM maven:3.9.6-eclipse-temurin-17 AS builder
+
+WORKDIR /app
+COPY pom.xml .
+RUN mvn dependency:go-offline
+
+COPY src ./src
+RUN mvn clean package -DskipTests
+
+# 🚀 2. Runtime stage (más liviano)
+FROM eclipse-temurin:17-jdk-alpine
+
+WORKDIR /app
+
+# Copiamos solo el jar final
+COPY --from=builder /app/target/*.jar app.jar
+
+# 🔐 Variables de entorno
+ENV SPRING_PROFILES_ACTIVE=prod
+
+# 🔥 Puerto
+EXPOSE 8080
+
+# 🚀 Ejecutar app
+ENTRYPOINT ["java","-jar","app.jar"]
